@@ -63,6 +63,39 @@ const unsigned long TELEMETRY_INTERVAL_MS = 100; // send distance every 100 ms
 const long AUTO_THRESHOLD = 30;   // cm threshold for obstacle
 const unsigned long AUTO_TURN_MS = 350; // how long to turn left when obstacle detected
 
+// Function Prototypes
+long Ultrasonic_read();
+void showModeBanner(const char* msg);
+void showDistance(long d);
+void showDirectionAndDistance(int direction, long d);
+void forword();
+void backword();
+void turnLeft();
+void turnRight();
+void Stop();
+void forword_auto();
+void initMotorPWM(int pin, int channel);
+void setMotorSpeed(int pin, int channel, int speedVal);
+
+#include <esp_arduino_version.h>
+
+void initMotorPWM(int pin, int channel) {
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
+  ledcAttach(pin, PWM_FREQ, PWM_RES);
+#else
+  ledcSetup(channel, PWM_FREQ, PWM_RES);
+  ledcAttachPin(pin, channel);
+#endif
+}
+
+void setMotorSpeed(int pin, int channel, int speedVal) {
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
+  ledcWrite(pin, speedVal);
+#else
+  ledcWrite(channel, speedVal);
+#endif
+}
+
 class MyServerCallbacks: public BLEServerCallbacks {
     void onConnect(BLEServer* pServer) {
       deviceConnected = true;
@@ -103,11 +136,8 @@ void setup() {
   pinMode(in4, OUTPUT);
 
   // Setup PWM channels and attach pins
-  ledcSetup(PWM_CH_A, PWM_FREQ, PWM_RES);
-  ledcAttachPin(enA, PWM_CH_A);
-
-  ledcSetup(PWM_CH_B, PWM_FREQ, PWM_RES);
-  ledcAttachPin(enB, PWM_CH_B);
+  initMotorPWM(enA, PWM_CH_A);
+  initMotorPWM(enB, PWM_CH_B);
 
   // OLED Init
   if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
@@ -178,8 +208,8 @@ void loop() {
   if (bt_data == 10) { mode = 2; Speed = 255; }   // Auto obstacle
 
   // write PWM using ledc (0-255)
-  ledcWrite(PWM_CH_A, Speed);
-  ledcWrite(PWM_CH_B, Speed);
+  setMotorSpeed(enA, PWM_CH_A, Speed);
+  setMotorSpeed(enB, PWM_CH_B, Speed);
 
   // If mode changed, show 1s banner
   if (mode != prevMode) {
@@ -261,8 +291,8 @@ void loop() {
       Stop();
       delay(40);
       turnLeft();
-      ledcWrite(PWM_CH_A, Speed);
-      ledcWrite(PWM_CH_B, Speed);
+      setMotorSpeed(enA, PWM_CH_A, Speed);
+      setMotorSpeed(enB, PWM_CH_B, Speed);
       delay(AUTO_TURN_MS);
       forword_auto();
     }

@@ -244,6 +244,16 @@
       box-shadow: 0 0 10px rgba(0, 240, 255, 0.1) inset;
     }
 
+    .protocol-option.disabled {
+      opacity: 0.45;
+      border-color: rgba(255, 255, 255, 0.03);
+      cursor: not-allowed;
+    }
+
+    .protocol-option.disabled:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
     .protocol-option svg {
       width: 20px;
       height: 20px;
@@ -800,6 +810,26 @@
     </div>
   </header>
 
+  <!-- iOS Warning Banner -->
+  <div id="ios-warning-banner" style="display: none; background: rgba(255, 153, 0, 0.15); border: 1px solid var(--warning-color); border-radius: 12px; padding: 16px; margin: 10px auto; max-width: 1200px; box-shadow: 0 4px 15px rgba(255, 153, 0, 0.1); backdrop-filter: blur(10px);">
+    <div style="display: flex; align-items: flex-start; gap: 12px;">
+      <svg viewBox="0 0 24 24" style="width: 24px; height: 24px; fill: var(--warning-color); flex-shrink: 0; margin-top: 2px;">
+        <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/>
+      </svg>
+      <div>
+        <h4 style="font-family: 'Orbitron', sans-serif; font-size: 0.95rem; font-weight: 700; color: var(--warning-color); margin-bottom: 6px; letter-spacing: 0.5px;">iOS Safari Compatibility Notice</h4>
+        <p style="font-size: 0.8rem; line-height: 1.5; color: var(--text-main);">
+          Apple iOS Safari does not support Bluetooth or Serial APIs. To control the robot from this device:
+        </p>
+        <ol style="font-size: 0.8rem; line-height: 1.5; color: var(--text-main); margin-left: 20px; margin-top: 6px;">
+          <li>Connect your iPhone/iPad to the WiFi network: <strong style="color: var(--accent-color);">TECHY_CAR_WIFI</strong> (Password: <strong style="color: var(--accent-color);">12345678</strong>).</li>
+          <li>Open Safari and navigate to: <a href="http://192.168.4.1" style="color: var(--accent-color); font-weight: 600; text-decoration: underline;">http://192.168.4.1</a>.</li>
+          <li>The dashboard will open directly from the robot and auto-connect!</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
   <div class="dashboard-container">
 
     <!-- Card 1: Connection Config -->
@@ -1084,12 +1114,51 @@
 
     // Automatically check if we are hosted directly from ESP32 WiFi server
     window.addEventListener('load', () => {
+      const hasSerial = 'serial' in navigator;
+      const hasBluetooth = 'bluetooth' in navigator;
+      
+      if (!hasSerial) {
+        const serialOpt = document.getElementById('option-serial');
+        if (serialOpt) {
+          serialOpt.classList.add('disabled');
+          const desc = serialOpt.querySelector('.protocol-desc');
+          if (desc) desc.innerText = 'Unsupported on device';
+        }
+      }
+      if (!hasBluetooth) {
+        const bleOpt = document.getElementById('option-ble');
+        if (bleOpt) {
+          bleOpt.classList.add('disabled');
+          const desc = bleOpt.querySelector('.protocol-desc');
+          if (desc) desc.innerText = 'Unsupported on device';
+        }
+      }
+
       const hostname = window.location.hostname;
-      if (hostname && hostname !== 'localhost' && hostname !== '127.0.0.1' && hostname.startsWith('192.168.')) {
+      const isIP = hostname && hostname !== 'localhost' && hostname !== '127.0.0.1' && (hostname.startsWith('192.168.') || hostname.startsWith('10.') || hostname.startsWith('172.'));
+      
+      // Check for iOS
+      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+      if (isIOS && !isIP) {
+        const iosBanner = document.getElementById('ios-warning-banner');
+        if (iosBanner) iosBanner.style.display = 'block';
+      }
+
+      if (isIP) {
         // Hosted on ESP32 directly! Switch to WiFi mode and set IP address automatically
         document.getElementById('wifi-ip').value = hostname;
         selectProtocol('wifi');
         logConsole(`Hosted directly on ESP32! Pre-set IP to ${hostname}`, 'system');
+        setTimeout(() => {
+          logConsole("Auto-connecting to WiFi control server...", "system");
+          connectDevice();
+        }, 500);
+      } else if (!hasSerial) {
+        // Web Serial is not supported (e.g. iOS or Safari), default to WiFi
+        selectProtocol('wifi');
+      } else {
+        // Default to serial
+        selectProtocol('serial');
       }
     });
 
@@ -1104,15 +1173,29 @@
       document.getElementById('option-ble').classList.toggle('active', type === 'ble');
       document.getElementById('option-wifi').classList.toggle('active', type === 'wifi');
       
+      const isHTTPS = window.location.protocol === 'https:';
+      
       if (type === 'serial') {
         wifiConfig.style.display = 'none';
-        tipText.innerHTML = `<strong>Web Serial Mode:</strong> Make sure you have paired the ESP32 (named "TECHY_ROBOT1" or "TECHY_ROBOT2") in your OS settings first. Clicking CONNECT will open a prompt to select its COM port.`;
+        if (!('serial' in navigator)) {
+          tipText.innerHTML = `<strong style="color: var(--danger-color);">Web Serial unsupported:</strong> Your browser does not support Web Serial. Please use a Chromium-based browser (Chrome, Edge, Opera) on Desktop/Android. Web Serial is completely unsupported on iOS Safari.`;
+        } else {
+          tipText.innerHTML = `<strong>Web Serial Mode:</strong> Make sure you have paired the ESP32 (named "TECHY_ROBOT1" or "TECHY_ROBOT2") in your OS settings first. Clicking CONNECT will open a prompt to select its COM port.`;
+        }
       } else if (type === 'ble') {
         wifiConfig.style.display = 'none';
-        tipText.innerHTML = `<strong>Web Bluetooth BLE Mode:</strong> Enables direct connection without virtual serial ports. Requires flashing the BLE firmware to the ESP32 first. Compatible with mobile Chrome on Android.`;
+        if (!('bluetooth' in navigator)) {
+          tipText.innerHTML = `<strong style="color: var(--danger-color);">Web Bluetooth unsupported:</strong> Your browser or environment does not support Web Bluetooth (or requires HTTPS). Web Bluetooth is completely unsupported on iOS Safari.`;
+        } else {
+          tipText.innerHTML = `<strong>Web Bluetooth BLE Mode:</strong> Enables direct connection without virtual serial ports. Requires flashing the BLE firmware to the ESP32 first. Compatible with mobile Chrome on Android.`;
+        }
       } else if (type === 'wifi') {
         wifiConfig.style.display = 'block';
-        tipText.innerHTML = `<strong>WiFi AP Mode:</strong> Connect your computer/phone to the car's SSID network (e.g. <strong>TECHY_CAR_WIFI</strong>), specify the IP address, and click CONNECT to control over HTTP.`;
+        if (isHTTPS) {
+          tipText.innerHTML = `<strong style="color: var(--warning-color);">HTTPS Mixed Content Restriction:</strong> You are accessing this site via HTTPS. Modern web browsers block HTTP requests to local networks from HTTPS pages. To use WiFi control, connect to <strong>TECHY_CAR_WIFI</strong>, and open <a href="http://192.168.4.1" style="color: var(--accent-color); font-weight: bold; text-decoration: underline;">http://192.168.4.1</a> directly in your browser.`;
+        } else {
+          tipText.innerHTML = `<strong>WiFi AP Mode:</strong> Connect your computer/phone to the car's SSID network (e.g. <strong>TECHY_CAR_WIFI</strong>), specify the IP address, and click CONNECT to control over HTTP.`;
+        }
       }
       logConsole(`Connection protocol set to: ${type.toUpperCase()}`, 'system');
     }
